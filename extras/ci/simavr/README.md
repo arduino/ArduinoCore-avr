@@ -126,6 +126,15 @@ python3 extras/ci/simavr/run_tests.py --vendor dev --board uno --board mega -v
 ```
 
 `--test Name` runs a single sketch, `--json` saves the full output.
+`--build-only` and `--prebuilt` split building and running: e.g. build with
+a toolchain that only runs elsewhere (or on another CI job), then run the
+ELFs left in `--build-root`:
+
+```sh
+python3 extras/ci/simavr/run_tests.py --build-only --build-root out \
+    --cli-arg=--build-property=compiler.path=/opt/avr-gcc-15/bin/
+python3 extras/ci/simavr/run_tests.py --prebuilt --build-root out
+```
 Build directories (`--build-root`, default `build-simavr`) are reused between
 runs; arduino-cli decides what to rebuild from file timestamps, so after
 restoring older files (e.g. `git checkout`, `rsync -a`) add

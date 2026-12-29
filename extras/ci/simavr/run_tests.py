@@ -108,10 +108,17 @@ def run_one(args, board, sketch, cfg):
     rec = {"board": board, "sketch": sketch.name, "ok": False}
 
     t0 = time.time()
-    ok, log, elf = build(args.cli, fqbn, sketch, bdir, args.cli_arg)
+    if args.prebuilt:
+        elf = bdir / (sketch.name + ".ino.elf")
+        ok, log = elf.exists(), f"{elf} not found (--prebuilt)"
+    else:
+        ok, log, elf = build(args.cli, fqbn, sketch, bdir, args.cli_arg)
     rec["build_time"] = round(time.time() - t0, 1)
     if not ok:
         rec.update(status="build failed", log=log)
+        return rec
+    if args.build_only:
+        rec.update(ok=True, status="built")
         return rec
 
     usb = cfg.get("usb", False)
@@ -218,6 +225,13 @@ def main():
     ap.add_argument("--test", action="append",
                     help="test sketch name (repeatable, default: all)")
     ap.add_argument("--build-root", default="build-simavr")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--build-only", action="store_true",
+                      help="only build the sketches into --build-root")
+    mode.add_argument("--prebuilt", action="store_true",
+                      help="run the ELFs already in --build-root (e.g. made with "
+                      "--build-only on another machine or with another toolchain) "
+                      "instead of building them")
     ap.add_argument("--timeout", type=float, default=10,
                     help="default simulated seconds per test")
     ap.add_argument("--wall-timeout", type=float, default=300)
@@ -240,7 +254,7 @@ def main():
         if len(sketches) != len(set(args.test)):
             ap.error("unknown test in --test")
 
-    no_usb = usb_available(args)
+    no_usb = None if args.build_only else usb_available(args)
     records = []
     for board in args.board or DEFAULT_BOARDS:
         for sketch in sketches:
@@ -250,7 +264,7 @@ def main():
                 continue
             if "only" in cfg and board not in cfg["only"]:
                 continue
-            if cfg.get("usb") and no_usb:
+            if cfg.get("usb") and no_usb and not args.build_only:
                 r = {"board": board, "sketch": sketch.name,
                      "ok": not args.require_usb, "skipped": not args.require_usb,
                      "status": ("skipped: " if not args.require_usb else "") + no_usb}
