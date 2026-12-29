@@ -2,7 +2,8 @@ name: simavr Tests
 
 # Builds the test sketches in extras/ci/simavr/tests with the core from this
 # repository and runs them on simulated boards (simavr), checking timing,
-# serial, pins, interrupts, ADC, SPI, I2C and EEPROM without real hardware.
+# serial, pins, interrupts, ADC, SPI, I2C, EEPROM and native USB without real
+# hardware.
 on:
   push:
     paths:
@@ -35,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [uno, mega, pro8]
+        board: [uno, mega, pro8, leonardo]
 
     steps:
       - name: Checkout repository
@@ -76,10 +77,21 @@ jobs:
           mkdir -p "$HOME/Arduino/hardware/ci"
           ln -s "$GITHUB_WORKSPACE/core" "$HOME/Arduino/hardware/ci/avr"
 
+      - name: Load the USB/IP host controller
+        if: matrix.board == 'leonardo'
+        run: |
+          # vhci-hcd lets the simulated board show up as a real USB device,
+          # cdc-acm and usbhid are the drivers the USB tests talk to
+          if ! sudo modprobe -a vhci-hcd cdc-acm usbhid; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe -a vhci-hcd cdc-acm usbhid
+          fi
+
       - name: Run tests
         run: |
           python3 core/extras/ci/simavr/run_tests.py \
             --vendor ci --board ${{ matrix.board }} \
+            ${{ matrix.board == 'leonardo' && '--sudo --require-usb' || '' }} \
             --build-root build --json simavr-${{ matrix.board }}.json
 
       - name: Save results

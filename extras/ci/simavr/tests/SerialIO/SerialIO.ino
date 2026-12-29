@@ -10,6 +10,11 @@ void serialEvent() {
   while (SIMTEST_SERIAL.available()) eventData += (char)SIMTEST_SERIAL.read();
 }
 
+#if defined(USBCON) && defined(HAVE_HWSERIAL1)
+// the console is Serial1 on native USB boards (see ArduinoSimTest.h)
+void serialEvent1() { serialEvent(); }
+#endif
+
 TEST(write_api) {
   CHECK(SIMTEST_SERIAL);
   CHECK(SIMTEST_SERIAL.availableForWrite() > 0);

@@ -2,16 +2,18 @@
 
 On-target tests for the core, run on simulated boards with
 [simavr](https://github.com/buserror/simavr), so the CI checks that things
-really work (timing, serial, pins, interrupts, ADC, SPI, I2C, EEPROM) and not
-only that they compile. The workflow is `.github/workflows/simavr-tests.yml`.
+really work (timing, serial, pins, interrupts, ADC, SPI, I2C, EEPROM, native
+USB) and not only that they compile. The workflow is `.github/workflows/simavr-tests.yml`.
 
 ```
 extras/ci/simavr/
 ├── run_tests.py                 build + run + parse, writes a CI summary
 ├── runner/arduino_sim.c         small simavr front end (test bench wiring)
+├── runner/usbip.c               USB/IP bridge to the Linux vhci_hcd (-U)
 ├── libraries/ArduinoSimTest/    tiny test harness used by the sketches
 └── tests/<Name>/<Name>.ino      one sketch per test group
-             └── sim.json        optional: runner arguments for this test
+             ├── sim.json        optional: runner arguments for this test
+             └── host.py         optional: host side of a USB test
 ```
 
 ## Writing tests
@@ -51,6 +53,9 @@ simulation; a test that never gets there fails on the simulated time limit.
 }
 ```
 
+`"only": ["leonardo"]` restricts a test to some boards; `"usb"` and `"host"`
+are described in [USB tests](#usb-tests).
+
 Runner options:
 
 | option | meaning |
@@ -63,9 +68,48 @@ Runner options:
 | `-p D3:D2` | wire output of port pin D3 to input D2 (AVR port names, not Arduino pin numbers) |
 | `-a ch:mV` | voltage on ADC channel `ch` (AVCC = AREF = 5 V) |
 | `-s` | SPI loopback (MISO = MOSI) |
+| `-U` | plug the USB device into the Linux `vhci_hcd` (see below), runs in real time |
 | `-v` | verbose simavr logging |
 
-Exit status: 0 the sketch halted, 2 time limit reached, 3 crash, 1 usage error.
+Exit status: 0 the sketch halted, 2 time limit reached, 3 crash, 1 usage or
+setup error.
+
+## USB tests
+
+On the ATmega32U4 boards the runner can connect simavr's USB device
+controller model to the real Linux USB stack: with `-U`, once the firmware
+attaches (clears `UDCON.DETACH`) it issues a bus reset and plugs the device
+into `vhci_hcd` over USB/IP, the same way dfu-util's
+[`tests/usbip_dfu.py`](https://github.com/arduino/dfu-util/blob/master/tests/usbip_dfu.py)
+does for its emulated DFU device. The kernel then enumerates the sketch and
+binds its usual drivers (`cdc_acm`, `usbhid`), so the core's USB stack is
+tested against a real host: descriptors, control requests, bulk and
+interrupt endpoints. Transactions are scheduled on 1 ms frames (which also
+raise SOF, used by the core to flush CDC data), and the simulation is slowed
+down to real time so that the firmware and the host agree on timeouts.
+
+A test opts in with `"usb": true` in `sim.json`; `"host": "host.py"` names
+a script in the test directory that `run_tests.py` starts next to the
+simulator to play the host side (e.g. talk to `/dev/ttyACM*`, read
+`/dev/hidraw*`). Its exit status and output are part of the result.
+`tests/USBDevice` checks enumeration, CDC line coding and data in both
+directions, and HID reports.
+
+This needs the `vhci-hcd` module (plus `cdc-acm` and `usbhid`) and root:
+
+```sh
+sudo modprobe -a vhci-hcd cdc-acm usbhid    # linux-modules-extra-$(uname -r) on Ubuntu
+python3 extras/ci/simavr/run_tests.py --vendor dev --board leonardo --sudo
+```
+
+`--sudo` runs only the simulator and the host script through `sudo -n`.
+Without a usable `vhci_hcd` USB tests are skipped, `--require-usb` (used in
+CI) makes that a failure.
+
+The runner works around one simavr modelling issue: `UEINTX.RWAL` ignores
+which side owns the endpoint bank, so a firmware could keep writing into a
+bank it already handed to the host (two HID reports merged in one packet).
+Endpoints 0..4 are modelled, enough for CDC plus one HID interface.
 
 ## Running locally (Linux or WSL)
 
@@ -95,10 +139,8 @@ restoring older files (e.g. `git checkout`, `rsync -a`) add
 | `nano` | Arduino Nano | atmega328p @ 16 MHz |
 | `pro8` | Arduino Pro 3.3 V | atmega328p @ 8 MHz |
 | `mega` | Arduino Mega 2560 | atmega2560 @ 16 MHz |
+| `leonardo` | Arduino Leonardo | atmega32u4 @ 16 MHz, console on `Serial1`, USB with `-U` |
 
-* simavr has no USB device model, so the CDC/HID code of the 32u4 boards
-  (Leonardo, Micro) can be built but not exercised; those boards are not in
-  the list.
 * simavr does not simulate the megaAVR 0-series (ATmega4809) nor ARM, so
   ArduinoCore-megaavr and ArduinoCore-samd only get the build and code size
   checks (`extras/ci/size`).

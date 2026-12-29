@@ -37,7 +37,8 @@
 
 #ifndef SIMTEST_SERIAL
   #if defined(USBCON) && defined(HAVE_HWSERIAL1)
-    // USB boards: the simulator has no USB host, report on the first UART
+    // USB boards: USB is only connected to a host with -U (and may
+    // be the thing under test), so report on the first UART
     #define SIMTEST_SERIAL Serial1
   #else
     #define SIMTEST_SERIAL Serial

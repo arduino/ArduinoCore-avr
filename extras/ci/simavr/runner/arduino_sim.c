@@ -19,9 +19,14 @@
  *   -p <P><n>:<P><n> connect an output pin to an input pin, e.g. D3:D2
  *   -a <ch>:<mV>     voltage on ADC channel <ch> (AVCC = AREF = 5000 mV)
  *   -s               SPI loopback: every byte sent on MOSI is read back
+ *   -U               USB: plug the MCU's USB device into the Linux vhci_hcd
+ *                    over USB/IP when the firmware attaches, so the kernel
+ *                    drivers (cdc_acm, usbhid, ...) talk to it. Runs the
+ *                    simulation in real time. Needs root and vhci-hcd.
  *   -v               verbose simavr logging on stderr
  *
- * Exit status: 0 firmware stopped, 2 time limit reached, 3 crash, 1 usage.
+ * Exit status: 0 firmware stopped, 2 time limit reached, 3 crash, 1 usage
+ * or setup error.
  *
  * Copyright (c) 2026 Arduino SA. Licensed under the GNU LGPL 2.1 or later.
  */
@@ -40,6 +45,8 @@
 #include "avr_ioport.h"
 #include "avr_adc.h"
 #include "avr_spi.h"
+
+#include "usbip.h"
 
 #define MAX_LINKS 16
 
@@ -136,7 +143,7 @@ static avr_irq_t *uart_irq(char n, int which)
 static void usage(const char *argv0)
 {
 	fprintf(stderr, "usage: %s [-m mcu] [-f hz] [-t s] [-u n] [-I ms] [-i str]... "
-		"[-x a:b] [-p D3:D2] [-a ch:mV] [-s] [-v] firmware.elf\n", argv0);
+		"[-x a:b] [-p D3:D2] [-a ch:mV] [-s] [-U] [-v] firmware.elf\n", argv0);
 	exit(1);
 }
 
@@ -150,10 +157,10 @@ int main(int argc, char **argv)
 	const char *uart_links[MAX_LINKS]; int n_uart_links = 0;
 	const char *pin_links[MAX_LINKS]; int n_pin_links = 0;
 	const char *adcs[MAX_LINKS]; int n_adcs = 0;
-	int spi_loopback = 0, verbose = 0;
+	int spi_loopback = 0, usb = 0, verbose = 0;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "m:f:t:u:i:I:x:p:a:sv")) != -1) {
+	while ((opt = getopt(argc, argv, "m:f:t:u:i:I:x:p:a:sUv")) != -1) {
 		switch (opt) {
 		case 'm': mcu = optarg; break;
 		case 'f': freq = strtoul(optarg, NULL, 0); break;
@@ -172,6 +179,7 @@ int main(int argc, char **argv)
 		case 'p': if (n_pin_links < MAX_LINKS) pin_links[n_pin_links++] = optarg; break;
 		case 'a': if (n_adcs < MAX_LINKS) adcs[n_adcs++] = optarg; break;
 		case 's': spi_loopback = 1; break;
+		case 'U': usb = 1; break;
 		case 'v': verbose = 1; break;
 		default: usage(argv[0]);
 		}
@@ -254,8 +262,15 @@ int main(int argc, char **argv)
 		avr_irq_register_notify(spi_out, spi_out_hook, NULL);
 	}
 
+	if (usb) {
+		if (usbip_init(avr, verbose) < 0)
+			return 1;
+		atexit(usbip_stop);
+	}
+
 	const uint64_t limit = (uint64_t)(seconds * freq);
 	int state = cpu_Running;
+	unsigned steps = 0;
 	while (state != cpu_Done && state != cpu_Crashed) {
 		state = avr_run(avr);
 		if (avr->cycle >= limit) {
@@ -265,6 +280,8 @@ int main(int argc, char **argv)
 		}
 		if (xon && input_pending())
 			flush_input();
+		if (usb && !(++steps & 0xfff))
+			usbip_check(avr);
 	}
 	fflush(stdout);
 	if (state == cpu_Crashed) {

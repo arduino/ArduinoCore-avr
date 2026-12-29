@@ -1,0 +1,6 @@
+{
+  "only": ["leonardo"],
+  "usb": true,
+  "host": "host.py",
+  "timeout": 60
+}

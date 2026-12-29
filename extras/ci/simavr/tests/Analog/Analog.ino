@@ -1,5 +1,6 @@
 // analogRead() with voltages set by the runner (sim.json): A0 = 2.5 V,
-// A1 = 5 V, A2 = 0 V, A3 = 1 V, with a 5 V AVCC/AREF.
+// A1 = 5 V, A2 = 0 V, A3 = 1 V, with a 5 V AVCC/AREF (on the Leonardo
+// A0..A3 are ADC channels 7..4).
 #include <ArduinoSimTest.h>
 
 TEST(analog_read) {

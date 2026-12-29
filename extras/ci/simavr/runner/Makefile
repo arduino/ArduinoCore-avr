@@ -7,8 +7,8 @@ CFLAGS ?= -O2 -g -Wall -Wextra
 CPPFLAGS += -I$(SIMAVR)/simavr/sim
 LDLIBS += $(OBJ)/libsimavr.a -lelf -lm -lpthread
 
-arduino_sim: arduino_sim.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< $(LDLIBS)
+arduino_sim: arduino_sim.c usbip.c usbip.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ arduino_sim.c usbip.c $(LDLIBS)
 
 clean:
 	rm -f arduino_sim
