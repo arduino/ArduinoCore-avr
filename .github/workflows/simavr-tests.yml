@@ -1,0 +1,91 @@
+name: simavr Tests
+
+# Builds the test sketches in extras/ci/simavr/tests with the core from this
+# repository and runs them on simulated boards (simavr), checking timing,
+# serial, pins, interrupts, ADC, SPI, I2C and EEPROM without real hardware.
+on:
+  push:
+    paths:
+      - ".github/workflows/simavr-tests.ya?ml"
+      - "cores/**"
+      - "libraries/**"
+      - "variants/**"
+      - "extras/ci/simavr/**"
+      - "boards.txt"
+      - "platform.txt"
+  pull_request:
+    paths:
+      - ".github/workflows/simavr-tests.ya?ml"
+      - "cores/**"
+      - "libraries/**"
+      - "variants/**"
+      - "extras/ci/simavr/**"
+      - "boards.txt"
+      - "platform.txt"
+  workflow_dispatch:
+
+env:
+  SIMAVR_REF: v1.8
+
+jobs:
+  simavr:
+    name: ${{ matrix.board }}
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [uno, mega, pro8]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          path: core
+
+      - name: Install simavr build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libelf-dev gcc-avr avr-libc
+
+      - name: Restore simavr build
+        id: cache-simavr
+        uses: actions/cache@v4
+        with:
+          path: simavr
+          key: simavr-${{ env.SIMAVR_REF }}-ubuntu-24.04
+
+      - name: Build simavr
+        if: steps.cache-simavr.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SIMAVR_REF" https://github.com/buserror/simavr.git simavr
+          make -C simavr/simavr RELEASE=1 -j"$(nproc)"
+
+      - name: Build the test runner
+        run: make -C core/extras/ci/simavr/runner SIMAVR="$GITHUB_WORKSPACE/simavr"
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install the platform
+        run: |
+          # Boards Manager installation for the toolchain...
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          # ...overridden by this repository as a sketchbook platform
+          mkdir -p "$HOME/Arduino/hardware/ci"
+          ln -s "$GITHUB_WORKSPACE/core" "$HOME/Arduino/hardware/ci/avr"
+
+      - name: Run tests
+        run: |
+          python3 core/extras/ci/simavr/run_tests.py \
+            --vendor ci --board ${{ matrix.board }} \
+            --build-root build --json simavr-${{ matrix.board }}.json
+
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: simavr-results-${{ matrix.board }}
+          path: simavr-${{ matrix.board }}.json
+          if-no-files-found: ignore
